@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.36518.9 d17.14
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HeigthMapGenApp", "HeigthMapGenApp.csproj", "{F63814D1-7193-4D60-A2BA-765562E30249}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{F63814D1-7193-4D60-A2BA-765562E30249}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F63814D1-7193-4D60-A2BA-765562E30249}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F63814D1-7193-4D60-A2BA-765562E30249}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F63814D1-7193-4D60-A2BA-765562E30249}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {64AA7799-267A-44E6-BF26-5BB1321CCAB6}
+	EndGlobalSection
+EndGlobal

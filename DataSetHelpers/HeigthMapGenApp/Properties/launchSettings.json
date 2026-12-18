@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "HeigthMapGenApp": {
+      "commandName": "Project",
+      "commandLineArgs": "D:\\MainWork\\3dm2.0_img\\MLmodel\\ScanDataSetConvertor\\DataSetConvertorApp\\bin\\Debug\\OutputCSV\\S64"
+    }
+  }
+}

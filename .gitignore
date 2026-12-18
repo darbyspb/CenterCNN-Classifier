@@ -20,3 +20,9 @@ data/raw/
 # Локальні системні файли
 .DS_Store
 Thumbs.db
+/DataSetHelpers/HeigthMapGenApp/.vs
+/DataSetHelpers/HeigthMapGenApp/obj
+/DataSetHelpers/HeigthMapGenApp/bin
+/DataSetHelpers/DataSetConvertorApp/.vs
+/DataSetHelpers/DataSetConvertorApp/bin
+/DataSetHelpers/DataSetConvertorApp/obj
