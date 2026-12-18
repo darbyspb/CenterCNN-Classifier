@@ -1,22 +1,8 @@
-
-# Python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
-
-# IDE
-.vscode/
-.idea/
-
-# Навчена модель та результати
 models/*.keras
 models/*.h5
 models/validation_report.json
-
-# Розпаковані дані
 data/raw/
-
-# Локальні системні файли
-.DS_Store
-Thumbs.db
