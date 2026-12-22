@@ -1,71 +1,77 @@
-import tensorflow as tf
-from tensorflow.keras import layers, regularizers, Model
-from config import IMAGE_SIZE, DROPOUT, L2_REG, LEARNING_RATE
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
 
-def block(x, filters, name):
-    reg = regularizers.l2(L2_REG)
-    x = layers.Conv2D(filters, 3, padding="same", use_bias=False,
-                      kernel_regularizer=reg, name=f"{name}_conv1")(x)
-    x = layers.BatchNormalization(name=f"{name}_bn1")(x)
-    x = layers.Activation("relu")(x)
-    x = layers.Conv2D(filters, 3, padding="same", use_bias=False,
-                      kernel_regularizer=reg, name=f"{name}_conv2")(x)
-    x = layers.BatchNormalization(name=f"{name}_bn2")(x)
-    return layers.Activation("relu")(x)
+from config import DROPOUT
 
-def build_model():
-    inp = layers.Input((IMAGE_SIZE, IMAGE_SIZE, 1), name="matrix")
-    s1 = block(inp, 16, "enc1")
-    p1 = layers.MaxPooling2D()(s1)       # 32x32
-    s2 = block(p1, 32, "enc2")
-    p2 = layers.MaxPooling2D()(s2)       # 16x16
-    s3 = block(p2, 64, "enc3")
-    p3 = layers.MaxPooling2D()(s3)       # 8x8
-    b = block(p3, 96, "bottleneck")
 
-    # Global heads: class and object count.
-    g = layers.GlobalAveragePooling2D()(b)
-    g = layers.Dense(96, activation="relu",
-                     kernel_regularizer=regularizers.l2(L2_REG))(g)
-    g = layers.Dropout(DROPOUT)(g)
-    class_out = layers.Dense(1, activation="sigmoid", name="class_output")(g)
-    count_out = layers.Dense(4, activation="softmax", name="count_output")(g)
+class ConvBlock(nn.Module):
+    def __init__(self, in_channels, out_channels):
+        super().__init__()
+        self.conv1 = nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False)
+        self.bn1 = nn.BatchNorm2d(out_channels)
+        self.conv2 = nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1, bias=False)
+        self.bn2 = nn.BatchNorm2d(out_channels)
 
-    # Spatial decoder for a 64x64 center heatmap.
-    d = layers.UpSampling2D()(b)
-    d = layers.Concatenate()([d, s3])
-    d = block(d, 64, "dec3")
-    d = layers.UpSampling2D()(d)
-    d = layers.Concatenate()([d, s2])
-    d = block(d, 32, "dec2")
-    d = layers.UpSampling2D()(d)
-    d = layers.Concatenate()([d, s1])
-    d = block(d, 16, "dec1")
-    heat = layers.Conv2D(1, 1, activation="sigmoid", name="heatmap_output")(d)
+    def forward(self, x):
+        x = F.relu(self.bn1(self.conv1(x)), inplace=True)
+        x = F.relu(self.bn2(self.conv2(x)), inplace=True)
+        return x
 
-    model = Model(inp, {
-        "class_output": class_out,
-        "count_output": count_out,
-        "heatmap_output": heat,
-    })
-    model.compile(
-        optimizer=tf.keras.optimizers.Adam(learning_rate=LEARNING_RATE),
-        loss={
-            "class_output": "binary_crossentropy",
-            "count_output": "sparse_categorical_crossentropy",
-            "heatmap_output": "mse",
-        },
-        loss_weights={
-            "class_output": 1.0,
-            "count_output": 0.7,
-            "heatmap_output": 8.0,
-        },
-        metrics={
-            "class_output": [
-                tf.keras.metrics.BinaryAccuracy(name="accuracy"),
-                tf.keras.metrics.AUC(name="auc"),
-            ],
-            "count_output": [tf.keras.metrics.SparseCategoricalAccuracy(name="accuracy")],
-        },
-    )
-    return model
+
+class MultitaskNet(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.enc1 = ConvBlock(1, 16)
+        self.enc2 = ConvBlock(16, 32)
+        self.enc3 = ConvBlock(32, 64)
+        self.bottleneck = ConvBlock(64, 96)
+
+        self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
+
+        self.fc_shared = nn.Linear(96, 96)
+        self.dropout = nn.Dropout(DROPOUT)
+        self.class_head = nn.Linear(96, 1)
+        self.count_head = nn.Linear(96, 4)
+
+        self.dec3 = ConvBlock(96 + 64, 64)
+        self.dec2 = ConvBlock(64 + 32, 32)
+        self.dec1 = ConvBlock(32 + 16, 16)
+        self.heatmap_head = nn.Conv2d(16, 1, kernel_size=1)
+
+    def forward(self, x):
+        s1 = self.enc1(x)                  # 64x64
+        p1 = self.pool(s1)                 # 32x32
+        s2 = self.enc2(p1)                 # 32x32
+        p2 = self.pool(s2)                 # 16x16
+        s3 = self.enc3(p2)                 # 16x16
+        p3 = self.pool(s3)                 # 8x8
+        b = self.bottleneck(p3)            # 8x8
+
+        # Global heads.
+        g = F.adaptive_avg_pool2d(b, 1).flatten(1)
+        g = self.dropout(F.relu(self.fc_shared(g), inplace=True))
+        class_logits = self.class_head(g).squeeze(-1)
+        count_logits = self.count_head(g)
+
+        # Spatial decoder.
+        d = F.interpolate(b, scale_factor=2, mode="nearest")
+        d = self.dec3(torch.cat([d, s3], dim=1))
+        d = F.interpolate(d, scale_factor=2, mode="nearest")
+        d = self.dec2(torch.cat([d, s2], dim=1))
+        d = F.interpolate(d, scale_factor=2, mode="nearest")
+        d = self.dec1(torch.cat([d, s1], dim=1))
+        heat_logits = self.heatmap_head(d)
+
+        return {
+            "class_logits": class_logits,
+            "count_logits": count_logits,
+            "heatmap_logits": heat_logits,
+            "class_output": torch.sigmoid(class_logits),
+            "count_output": torch.softmax(count_logits, dim=-1),
+            "heatmap_output": torch.sigmoid(heat_logits),
+        }
+
+
+def build_model(device):
+    return MultitaskNet().to(device)

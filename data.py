@@ -2,9 +2,20 @@ import zipfile
 from pathlib import Path
 import numpy as np
 import pandas as pd
+import torch
+from torch.utils.data import Dataset
 
-from config import (IMAGE_SIZE, INPUT_SCALE, RAW_DIR, ZIP_PATH, LABELS_PATH,
-                    CENTERS_PATH, CLASS_TO_ID, MAX_OBJECTS, HEATMAP_SIGMA)
+from config import (
+    IMAGE_SIZE,
+    INPUT_SCALE,
+    RAW_DIR,
+    ZIP_PATH,
+    LABELS_PATH,
+    CENTERS_PATH,
+    CLASS_TO_ID,
+    HEATMAP_SIGMA,
+)
+
 
 def extract_dataset():
     if not RAW_DIR.exists() or not any(RAW_DIR.rglob("*.csv")):
@@ -14,6 +25,7 @@ def extract_dataset():
         with zipfile.ZipFile(ZIP_PATH, "r") as archive:
             archive.extractall(RAW_DIR)
 
+
 def read_matrix(path):
     a = pd.read_csv(path, header=None, sep=";", engine="python").values
     a = np.asarray(a, dtype=np.float32)
@@ -22,13 +34,15 @@ def read_matrix(path):
     a = np.nan_to_num(a, nan=0.0, posinf=0.0, neginf=0.0)
     return np.clip(a / INPUT_SCALE, 0.0, 1.0)
 
+
 def make_heatmap(points, sigma=HEATMAP_SIGMA):
     yy, xx = np.mgrid[0:IMAGE_SIZE, 0:IMAGE_SIZE]
     heat = np.zeros((IMAGE_SIZE, IMAGE_SIZE), dtype=np.float32)
     for x, y in points:
-        g = np.exp(-((xx - x)**2 + (yy - y)**2) / (2 * sigma**2))
+        g = np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sigma ** 2))
         heat = np.maximum(heat, g)
     return heat
+
 
 def load_dataset():
     extract_dataset()
@@ -69,21 +83,26 @@ def load_dataset():
 
         xs.append(read_matrix(matrix_path))
         classes.append(CLASS_TO_ID[row.class_name])
-        counts.append(n - 1)  # categorical classes 0..3 correspond to 1..4 objects
+        counts.append(n - 1)
         heatmaps.append(make_heatmap(pts))
         paths.append(rel)
         points_all.append(pts)
 
     if not xs:
         raise RuntimeError("Не завантажено жодної матриці")
-    return (np.asarray(xs, np.float32)[..., None],
-            np.asarray(classes, np.int32),
-            np.asarray(counts, np.int32),
-            np.asarray(heatmaps, np.float32)[..., None],
-            paths, points_all)
+
+    # Store in NCHW format (N, 1, H, W) for PyTorch Conv2d.
+    return (
+        np.asarray(xs, dtype=np.float32)[:, None, :, :],
+        np.asarray(classes, dtype=np.int64),
+        np.asarray(counts, dtype=np.int64),
+        np.asarray(heatmaps, dtype=np.float32)[:, None, :, :],
+        paths,
+        points_all,
+    )
+
 
 def transform_points(points, k, flip):
-    # points are (x=column, y=row), and np.rot90 is applied to the image.
     p = np.asarray(points, dtype=np.float32).copy()
     x, y = p[:, 0].copy(), p[:, 1].copy()
     if k == 1:
@@ -96,18 +115,37 @@ def transform_points(points, k, flip):
         x = IMAGE_SIZE - 1 - x
     return np.stack([x, y], axis=1)
 
+
 def augment_training(x, classes, counts, points_all):
     ax, ac, an, ah = [], [], [], []
     for image, cls, count, points in zip(x, classes, counts, points_all):
-        plane = image[:, :, 0]
+        plane = image[0]
         for k in range(4):
             rotated = np.rot90(plane, k)
             for flip in (False, True):
                 transformed = np.fliplr(rotated) if flip else rotated
                 pts = transform_points(points, k, flip)
-                ax.append(transformed[..., None])
+                ax.append(transformed[None, :, :])
                 ac.append(cls)
                 an.append(count)
-                ah.append(make_heatmap(pts)[..., None])
-    return (np.asarray(ax, np.float32), np.asarray(ac, np.int32),
-            np.asarray(an, np.int32), np.asarray(ah, np.float32))
+                ah.append(make_heatmap(pts)[None, :, :])
+    return (
+        np.asarray(ax, dtype=np.float32),
+        np.asarray(ac, dtype=np.int64),
+        np.asarray(an, dtype=np.int64),
+        np.asarray(ah, dtype=np.float32),
+    )
+
+
+class MultitaskDataset(Dataset):
+    def __init__(self, x, cls, count, heat):
+        self.x = torch.from_numpy(x)
+        self.cls = torch.from_numpy(cls).float()
+        self.count = torch.from_numpy(count).long()
+        self.heat = torch.from_numpy(heat)
+
+    def __len__(self):
+        return self.x.shape[0]
+
+    def __getitem__(self, idx):
+        return self.x[idx], self.cls[idx], self.count[idx], self.heat[idx]
